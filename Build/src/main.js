@@ -1,9 +1,5 @@
 // Import modules
 import { SoundManager } from "./soundManager.js";
-import {
-  Volume2, VolumeX, Search, Reply, Trash2, Mail, UserX, Ban, X,
-  Folder, Paperclip, Bell, Image, Music, FileText, Settings
-} from 'lucide';
 import { MessageRenderer } from "./messageRenderer.js";
 import { PrivateMessageManager } from "./privateMessages.js";
 import { FileUploadManager } from "./fileUpload.js";
@@ -11,62 +7,8 @@ import { SearchManager } from "./search.js";
 import { NotificationManager } from "./notifications.js";
 import { ContextMenuManager } from "./contextMenu.js";
 import { ModeratorTools } from "./moderatorTools.js";
-
-// WebCrypto-based encrypt/decrypt helpers for sensitive values
-async function getKeyFromPassphrase(passphrase, salt) {
-  const encoder = new TextEncoder();
-  const keyMaterial = await window.crypto.subtle.importKey(
-    "raw",
-    encoder.encode(passphrase),
-    "PBKDF2",
-    false,
-    ["deriveKey"]
-  );
-  return window.crypto.subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      salt: salt,
-      iterations: 50000,
-      hash: "SHA-256"
-    },
-    keyMaterial,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"]
-  );
-}
-
-async function encryptData(plain, passphrase) {
-  const encoder = new TextEncoder();
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
-  const salt = window.crypto.getRandomValues(new Uint8Array(16));
-  const key = await getKeyFromPassphrase(passphrase, salt);
-  const ciphertext = await window.crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    encoder.encode(plain)
-  );
-  // Return salt + iv + ciphertext as Base64
-  const dataBuffer = new Uint8Array(salt.length + iv.length + ciphertext.byteLength);
-  dataBuffer.set(salt, 0);
-  dataBuffer.set(iv, salt.length);
-  dataBuffer.set(new Uint8Array(ciphertext), salt.length + iv.length);
-  return btoa(String.fromCharCode.apply(null, dataBuffer));
-}
-
-async function decryptData(data_b64, passphrase) {
-  const raw = Uint8Array.from(atob(data_b64), c => c.charCodeAt(0));
-  const salt = raw.slice(0, 16);
-  const iv = raw.slice(16, 28);
-  const ciphertext = raw.slice(28);
-  const key = await getKeyFromPassphrase(passphrase, salt);
-  const decrypted = await window.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
-    key,
-    ciphertext
-  );
-  return new TextDecoder().decode(decrypted);
-}
+import { createIconHTML } from "./iconHelper.js"
+import { getKeyFromPassphrase, encryptData, decryptData } from "./securityHelper.js";
 
 // Global app state
 class HTMLChatApp {
@@ -77,29 +19,11 @@ class HTMLChatApp {
     this.refreshTimer = null;
     this.isVisible = !document.hidden;
     this.lastActivity = Date.now();
-    this.lastMessageTime = 0;
     this.lastFetchTime = 0;
     this.currentReplyTo = null;
-
-    // Icon mappings for lucide
-    this.icons = {
-      'volume-2': Volume2,
-      'volume-x': VolumeX,
-      'search': Search,
-      'reply': Reply,
-      'trash-2': Trash2,
-      'mail': Mail,
-      'user-x': UserX,
-      'ban': Ban,
-      'x': X,
-      'folder': Folder,
-      'paperclip': Paperclip,
-      'bell': Bell,
-      'image': Image,
-      'music': Music,
-      'file-text': FileText,
-      'settings': Settings
-    };
+    this.roomMessageTimes = new Map();
+    this.refreshRequestId = 0;
+    this.lastAppliedRefreshId = 0;
 
     // Initialize managers to null (will be created in init)
     this.soundManager = null;
@@ -129,89 +53,26 @@ class HTMLChatApp {
     this.init();
   }
 
-  // Helper method to create lucide icons
-  createIcon(iconName, options = {}) {
-    const IconComponent = this.icons[iconName];
-    if (!IconComponent) {
-      console.warn(`Icon "${iconName}" not found`);
-      return null;
-    }
-
-    const size = options.size || 16;
-    const strokeWidth = options.strokeWidth || 2;
-
-    // Create SVG element
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', size);
-    svg.setAttribute('height', size);
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', strokeWidth);
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-
-    // Add paths from the icon component
-    IconComponent.forEach(pathData => {
-      if (pathData && pathData[0] === 'path') {
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', pathData[1].d || '');
-        svg.appendChild(path);
-      } else if (pathData && pathData[0] === 'circle') {
-        const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-        circle.setAttribute('cx', pathData[1].cx || '');
-        circle.setAttribute('cy', pathData[1].cy || '');
-        circle.setAttribute('r', pathData[1].r || '');
-        svg.appendChild(circle);
-      } else if (pathData && pathData[0] === 'line') {
-        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        line.setAttribute('x1', pathData[1].x1 || '');
-        line.setAttribute('y1', pathData[1].y1 || '');
-        line.setAttribute('x2', pathData[1].x2 || '');
-        line.setAttribute('y2', pathData[1].y2 || '');
-        svg.appendChild(line);
-      }
-    });
-
-    if (options.className) {
-      svg.setAttribute('class', options.className);
-    }
-
-    if (options.style) {
-      Object.assign(svg.style, options.style);
-    }
-
-    return svg;
-  }
-
-  // Security utility to escape HTML
-  escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-  }
-
   // Initialize all icons in the DOM
   initializeIcons() {
-    // Find all elements with data-lucide attributes and replace them
-    const elementsWithIcons = document.querySelectorAll('[data-lucide]');
-    elementsWithIcons.forEach(element => {
-      const iconName = element.getAttribute('data-lucide');
-      const existingStyles = {
-        width: element.style.width || '16px',
-        height: element.style.height || '16px'
-      };
+    const nodes = document.querySelectorAll('[data-lucide]');
+    for (const node of nodes) {
+      const iconName = node.getAttribute('data-lucide');
+      // Gather all classes except 'context-icon' (which may be replaced anyway)
+      let classes = node.className ? node.className.split(' ') : [];
+      // Always add 'context-icon' if present
+      const classString = classes.join(' ').trim();
+      // Inline styles (including display:none, inline widths, etc)
+      const styleString = node.getAttribute('style') || '';
+      const width = node.getAttribute('width') || 16;
 
-      const iconElement = this.createIcon(iconName, {
-        size: parseInt(existingStyles.width) || 16,
-        className: element.className,
-        style: existingStyles
+      const svgHTML = createIconHTML(iconName, {
+        size: width,
+        class: classString,
+        style: styleString
       });
-
-      if (iconElement) {
-        element.parentNode.replaceChild(iconElement, element);
-      }
-    });
+      node.outerHTML = svgHTML;
+    }
   }
 
   // Simple storage helpers
@@ -272,7 +133,7 @@ class HTMLChatApp {
         let pw = prompt("Enter moderator password:");
         if (pw) {
           // Ask for a passphrase to encrypt the saved token (can use same value for simplicity)
-          let passphrase = prompt("Provide a passphrase to protect your moderator token:", "");
+          let passphrase = prompt("Provide a passphrase to protect your moderator token (or leave blank for less security):", "");
           if (!passphrase) passphrase = pw; // fallback for less friction
           this._authPassphrase = passphrase;
           this.authToken = pw;
@@ -284,7 +145,7 @@ class HTMLChatApp {
       if (this.user.toLowerCase() === 'nellowtcs') {
         // Try to load existing moderator token (non-blocking)
         try {
-          const passphrase = prompt("Enter passphrase to unlock moderator password (or leave blank):");
+          const passphrase = prompt("Enter your creation passphrase to unlock the saved moderator password. If you did not choose a separate passphrase, enter your moderator password:");
           this._authPassphrase = passphrase || null;
           if (passphrase) {
             this.authToken = await this.loadFromStorage("htmlchat_auth_token", passphrase);
@@ -443,13 +304,51 @@ class HTMLChatApp {
     });
   }
 
+  addLongPressListener(target, callback, duration = 500) {
+    let timer = null;
+    let startX = 0, startY = 0;
+
+    target.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      timer = setTimeout(() => {
+        // Prevent system context menu (copy/paste/share)
+        e.preventDefault();
+        callback({
+          clientX: startX,
+          clientY: startY,
+          preventDefault: () => e.preventDefault(),
+          originalEvent: e
+        }, target);
+      }, duration);
+    }, { passive: false });
+
+    ['touchend', 'touchmove', 'touchcancel'].forEach(evt => {
+      target.addEventListener(evt, function (e) {
+        clearTimeout(timer);
+        timer = null;
+      });
+    });
+
+    // Block browser's contextmenu (system) on this element on all platforms 
+    target.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+    });
+  }
+
   attachMessageEventListeners() {
-    // Add context menu event listeners for messages
     if (!this.elements.chatBox) return;
     const messages = this.elements.chatBox.querySelectorAll('.msg');
     messages.forEach(msgEl => {
+      // Desktop: right-click (we show AND block default)
       msgEl.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); // Block browser's menu
         this.contextMenu.show(e, msgEl);
+      });
+      // Mobile: long-press (we show AND block default)
+      this.addLongPressListener(msgEl, (touchEvent, el) => {
+        this.contextMenu.show(touchEvent, el);
       });
     });
 
@@ -614,10 +513,15 @@ class HTMLChatApp {
   }
 
   async fetchMessages(forceRefresh = false) {
+    const room = this.elements.roomSelect.value;
+    const requestId = ++this.refreshRequestId;
+    const isCurrent = () => room === this.elements.roomSelect.value &&
+      requestId >= this.lastAppliedRefreshId;
+
     try {
       if (!forceRefresh) {
         const cached = this.loadFromStorage(
-          `htmlchat_${this.elements.roomSelect.value}`
+          `htmlchat_${room}`
         );
         if (cached && Array.isArray(cached) && this.messageRenderer) {
           this.elements.chatBox.innerHTML =
@@ -628,7 +532,7 @@ class HTMLChatApp {
         }
       }
 
-      const url = `${this.baseURL}/chat/${this.elements.roomSelect.value}`;
+      const url = `${this.baseURL}/chat/${room}`;
       const headers = this.getAuthHeaders(false); // No Content-Type for GET requests
 
       console.log('Fetching messages:', { url, headers });
@@ -645,6 +549,8 @@ class HTMLChatApp {
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 
       const data = await res.json();
+      if (!isCurrent()) return;
+      this.lastAppliedRefreshId = requestId;
       console.log("Received data:", data);
 
       const messages = data.messages || [];
@@ -657,28 +563,21 @@ class HTMLChatApp {
         console.log('Server moderator status:', this.serverIsModerator);
       }
 
-      // Check for new messages for notifications and update stored message IDs
-      const lastMessageCount =
-        this.loadFromStorage(
-          `htmlchat_${this.elements.roomSelect.value}_count`
-        ) || 0;
-      if (
-        messages.length > lastMessageCount &&
-        !this.isVisible &&
-        lastMessageCount > 0
-      ) {
-        const newMessages = messages.slice(lastMessageCount);
-        newMessages.forEach((msg) => {
-          if (msg.user !== this.user) {
+      // Read and advance the room checkpoint together, before dispatching alerts.
+      const lastMessageTime = this.roomMessageTimes.get(room);
+      const latestTime = messages.reduce(
+        (latest, msg) => Math.max(latest, msg.time || 0), lastMessageTime ?? 0
+      );
+      this.roomMessageTimes.set(room, latestTime);
+
+      if (lastMessageTime !== undefined) {
+        for (const msg of messages) {
+          if ((msg.time || 0) > lastMessageTime && msg.user !== this.user) {
             this.notificationManager.showNotification(msg.user, msg.text);
             this.soundManager.playSound("message");
           }
-        });
+        }
       }
-      this.saveToStorage(
-        `htmlchat_${this.elements.roomSelect.value}_count`,
-        messages.length
-      );
 
       // Store messages with proper IDs for deletion
       if (this.messageRenderer) {
@@ -699,12 +598,13 @@ class HTMLChatApp {
       this.updateUserList(users, userCount);
 
       this.saveToStorage(
-        `htmlchat_${this.elements.roomSelect.value}`,
+        `htmlchat_${room}`,
         messages
       );
       this.saveToStorage("htmlchat_messages", messages);
       this.updateStatus(true);
     } catch (e) {
+      if (!isCurrent()) return;
       console.error("Fetch failed:", e);
       console.error("Error details:", {
         name: e.name,
@@ -716,7 +616,7 @@ class HTMLChatApp {
       // Check if it's a network error vs server error
       if (e.message && e.message.includes('Failed to fetch')) {
         console.error('Network error - possible CORS or connectivity issue');
-        console.error('Current URL:', `${this.baseURL}/chat/${this.elements.roomSelect.value}`);
+        console.error('Current URL:', `${this.baseURL}/chat/${room}`);
       }
 
       this.updateStatus(false);
@@ -837,7 +737,6 @@ class HTMLChatApp {
     this.elements.chatBox.innerHTML =
       '<div class="msg system"><span class="time">[--:--]</span><span class="user">*** System ***</span><span class="text">Loading messages...</span></div>';
 
-    this.lastMessageTime = 0;
     this.lastFetchTime = 0;
 
     await this.fetchMessages(true);
@@ -917,7 +816,7 @@ class HTMLChatApp {
     this.elements.replyPreview.querySelector(
       ".reply-text"
     ).textContent = `${user}: ${text.substring(0, 50)}${text.length > 50 ? "..." : ""
-      }`;
+    }`;
     this.elements.input.focus();
   }
 

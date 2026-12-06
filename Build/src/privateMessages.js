@@ -1,3 +1,5 @@
+import { createIconHTML } from "./iconHelper";
+
 export class PrivateMessageManager {
   constructor(app) {
     this.app = app;
@@ -32,7 +34,7 @@ export class PrivateMessageManager {
     this.windows.set(username, window);
     this.windowContainer.appendChild(window.element);
     
-    // Load PM history
+    // Load PM history or create it if first time
     this.loadPMHistory(username);
     
     // Focus input
@@ -54,7 +56,7 @@ export class PrivateMessageManager {
     windowElement.style.top = `${100 + offset}px`;
     
     // Create close icon via app helper
-    const closeIconHtml = this.app.createIconHTML('x', { size: 12 });
+    const closeIconHtml = createIconHTML('x', { size: 12 });
 
     // Create header
     const header = document.createElement('div');
@@ -228,8 +230,8 @@ export class PrivateMessageManager {
   renderPMMessages(username) {
     const window = this.windows.get(username);
     if (!window) return;
-    
-    const html = window.messages.map(msg => {
+    let msgs = Array.isArray(window.messages) ? window.messages : [];
+    const html = msgs.map(msg => {
       const date = new Date(msg.time).toLocaleTimeString([], { 
         hour: '2-digit', 
         minute: '2-digit' 
@@ -252,44 +254,47 @@ export class PrivateMessageManager {
   }
   
   async loadPMHistory(username) {
+    const window = this.windows.get(username);
+    if (!window) return;
+
+    const generation = (window.historyGeneration ?? 0) + 1;
+    window.historyGeneration = generation;
+    const ownsRequest = () => this.windows.get(username) === window &&
+      window.historyGeneration === generation;
+    const applyMessages = (messages) => {
+      window.messages = Array.isArray(messages) ? messages : [];
+      this.renderPMMessages(username);
+    };
+
     try {
       // Generate conversation ID (sorted usernames for consistency)
       const conversationId = [this.app.user, username].sort().join('_');
-      
-      // Fetch from server - encode conversationId to handle special characters
       const res = await fetch(`${this.app.baseURL}/pm/${encodeURIComponent(conversationId)}?user=${encodeURIComponent(this.app.user)}`, {
-        headers: this.app.getAuthHeaders(false) // No Content-Type for GET requests
+        headers: this.app.getAuthHeaders(false)
       });
-      
+      if (!ownsRequest()) return;
+
+      if (res.status === 404) {
+        applyMessages([]);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
-        const window = this.windows.get(username);
-        if (window) {
-          window.messages = data.messages || [];
-          this.renderPMMessages(username);
-        }
-      } else {
-        console.warn('Failed to load PM history:', res.status);
-        // Fallback to local storage
-        const history = this.app.loadFromStorage(`pm_history_${username}`) || [];
-        const window = this.windows.get(username);
-        if (window) {
-          window.messages = history;
-          this.renderPMMessages(username);
-        }
+        if (!ownsRequest()) return;
+        applyMessages(data.messages);
+        return;
       }
-    } catch(e) {
+    } catch (e) {
+      if (!ownsRequest()) return;
       console.warn('Failed to load PM history:', e);
-      // Fallback to local storage
-      const history = this.app.loadFromStorage(`pm_history_${username}`) || [];
-      const window = this.windows.get(username);
-      if (window) {
-        window.messages = history;
-        this.renderPMMessages(username);
-      }
     }
+
+    // Keep the local fallback for the request that still owns the window.
+    const history = await this.app.loadFromStorage(`pm_history_${username}`);
+    if (!ownsRequest()) return;
+    applyMessages(history);
   }
-  
+
   savePMHistory(username, messages) {
     try {
       // Keep only last 100 messages

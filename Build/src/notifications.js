@@ -180,7 +180,6 @@ export class NotificationManager {
   
   showTestNotification() {
     this.showNotification('HTMLChat', 'Notifications are now enabled!', {
-      icon: '/icon-512x512.png',
       tag: 'test-notification'
     });
   }
@@ -202,7 +201,7 @@ export class NotificationManager {
         
         const defaultOptions = {
           body: body,
-          icon: '/icon-512x512.png',
+          icon: new URL(`${import.meta.env.BASE_URL}icon-512x512.png`, document.baseURI).href,
           tag: uniqueTag,
           requireInteraction: false,
           silent: !this.playSound
