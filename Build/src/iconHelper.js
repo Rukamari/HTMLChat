@@ -27,7 +27,6 @@ const iconMap = {
 export function createIconHTML(iconName, options = {}) {
   const icon = iconMap[iconName];
   if (!icon) return '';
-  // Optionally set width/height/class
   const attrs = {
     width: options.size || 16,
     height: options.size || 16,
@@ -35,6 +34,9 @@ export function createIconHTML(iconName, options = {}) {
   };
   if (options.class) {
     attrs.class = options.class;
+  }
+  if (options.style) {
+    attrs.style = options.style;
   }
   // Create the DOM SVG element (not string)
   const svg = createElement(icon, attrs);

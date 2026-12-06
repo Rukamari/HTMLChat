@@ -6,6 +6,10 @@
 }
 
 body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
   font-family: 'Trebuchet MS', Arial, sans-serif;
   background: #f0f0f0;
   color: #333;
@@ -13,6 +17,9 @@ body {
 }
 
 .container {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 0;
   background: #fff;
   border: 2px solid #ccc;
   box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.774);
@@ -130,6 +137,7 @@ body {
 
 /* Notification Banner */
 .notification-banner {
+  flex-shrink: 0;
   background: #fff3cd;
   border-bottom: 1px solid #ffc107;
   padding: 8px 16px;
@@ -157,7 +165,8 @@ body {
 
 .main-content {
   display: flex;
-  height: calc(100vh - 180px);
+  flex: 1 0 0;
+  min-height: 12rem;
 }
 
 .chat-area {
@@ -170,6 +179,7 @@ body {
 
 .chat-box {
   flex: 1;
+  min-height: 0;
   background: white;
   border-right: 1px solid #ccc;
   overflow-y: auto;
@@ -336,6 +346,7 @@ body {
 }
 
 .input-area {
+  flex-shrink: 0;
   border-top: 1px solid #ccc;
   padding: 8px;
   background: #f0f0f0;
@@ -348,6 +359,7 @@ body {
 
 .msg-input {
   flex: 1;
+  min-width: 0;
   padding: 6px 8px;
   border: 1px inset #ccc;
   font-size: 14px;
@@ -795,10 +807,6 @@ body {
 @media (max-width: 640px) {
   .container {
     max-width: none;
-  }
-  
-  .main-content {
-    height: calc(100vh - 180px);
   }
   
   .user-list {

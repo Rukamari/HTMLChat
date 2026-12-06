@@ -19,10 +19,11 @@ class HTMLChatApp {
     this.refreshTimer = null;
     this.isVisible = !document.hidden;
     this.lastActivity = Date.now();
-    this.lastMessageTime = 0;
     this.lastFetchTime = 0;
     this.currentReplyTo = null;
-    this.initialLoad = true;
+    this.roomMessageTimes = new Map();
+    this.refreshRequestId = 0;
+    this.lastAppliedRefreshId = 0;
 
     // Initialize managers to null (will be created in init)
     this.soundManager = null;
@@ -144,7 +145,7 @@ class HTMLChatApp {
       if (this.user.toLowerCase() === 'nellowtcs') {
         // Try to load existing moderator token (non-blocking)
         try {
-          const passphrase = prompt("Enter passphrase to unlock moderator password (or leave blank if you hadn't set one before.):");
+          const passphrase = prompt("Enter your creation passphrase to unlock the saved moderator password. If you did not choose a separate passphrase, enter your moderator password:");
           this._authPassphrase = passphrase || null;
           if (passphrase) {
             this.authToken = await this.loadFromStorage("htmlchat_auth_token", passphrase);
@@ -512,14 +513,15 @@ class HTMLChatApp {
   }
 
   async fetchMessages(forceRefresh = false) {
-    try {
-      // Check for new messages for notifications and update stored message IDs
-      // Load last message time (default 0 for first load)
-      const lastMessageTime = await this.loadFromStorage(`htmlchat_${this.elements.roomSelect.value}_last_time`) || 0;
+    const room = this.elements.roomSelect.value;
+    const requestId = ++this.refreshRequestId;
+    const isCurrent = () => room === this.elements.roomSelect.value &&
+      requestId >= this.lastAppliedRefreshId;
 
+    try {
       if (!forceRefresh) {
         const cached = this.loadFromStorage(
-          `htmlchat_${this.elements.roomSelect.value}`
+          `htmlchat_${room}`
         );
         if (cached && Array.isArray(cached) && this.messageRenderer) {
           this.elements.chatBox.innerHTML =
@@ -530,7 +532,7 @@ class HTMLChatApp {
         }
       }
 
-      const url = `${this.baseURL}/chat/${this.elements.roomSelect.value}`;
+      const url = `${this.baseURL}/chat/${room}`;
       const headers = this.getAuthHeaders(false); // No Content-Type for GET requests
 
       console.log('Fetching messages:', { url, headers });
@@ -547,6 +549,8 @@ class HTMLChatApp {
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 
       const data = await res.json();
+      if (!isCurrent()) return;
+      this.lastAppliedRefreshId = requestId;
       console.log("Received data:", data);
 
       const messages = data.messages || [];
@@ -559,29 +563,21 @@ class HTMLChatApp {
         console.log('Server moderator status:', this.serverIsModerator);
       }
 
-      // Check for new messages after initial load
-      if (!this.initialLoad && messages.length > 0) {
-        const latestTime = Math.max(...messages.map(m => m.time || 0));
-        if (latestTime > lastMessageTime) {
-          // Find and notify for messages newer than lastMessageTime
-          const newMessages = messages.filter(m => (m.time || 0) > lastMessageTime);
-          newMessages.forEach((msg) => {
-            if (msg.user !== this.user) {
-              this.notificationManager.showNotification(msg.user, msg.text);
-              this.soundManager.playSound("message");
-            }
-          });
+      // Read and advance the room checkpoint together, before dispatching alerts.
+      const lastMessageTime = this.roomMessageTimes.get(room);
+      const latestTime = messages.reduce(
+        (latest, msg) => Math.max(latest, msg.time || 0), lastMessageTime ?? 0
+      );
+      this.roomMessageTimes.set(room, latestTime);
+
+      if (lastMessageTime !== undefined) {
+        for (const msg of messages) {
+          if ((msg.time || 0) > lastMessageTime && msg.user !== this.user) {
+            this.notificationManager.showNotification(msg.user, msg.text);
+            this.soundManager.playSound("message");
+          }
         }
       }
-
-      // Update last message time to the latest
-      if (messages.length > 0) {
-        const latestTime = Math.max(...messages.map(m => m.time || 0));
-        this.saveToStorage(`htmlchat_${this.elements.roomSelect.value}_last_time`, latestTime);
-      }
-
-      // Mark as loaded
-      this.initialLoad = false;
 
       // Store messages with proper IDs for deletion
       if (this.messageRenderer) {
@@ -602,12 +598,13 @@ class HTMLChatApp {
       this.updateUserList(users, userCount);
 
       this.saveToStorage(
-        `htmlchat_${this.elements.roomSelect.value}`,
+        `htmlchat_${room}`,
         messages
       );
       this.saveToStorage("htmlchat_messages", messages);
       this.updateStatus(true);
     } catch (e) {
+      if (!isCurrent()) return;
       console.error("Fetch failed:", e);
       console.error("Error details:", {
         name: e.name,
@@ -619,7 +616,7 @@ class HTMLChatApp {
       // Check if it's a network error vs server error
       if (e.message && e.message.includes('Failed to fetch')) {
         console.error('Network error - possible CORS or connectivity issue');
-        console.error('Current URL:', `${this.baseURL}/chat/${this.elements.roomSelect.value}`);
+        console.error('Current URL:', `${this.baseURL}/chat/${room}`);
       }
 
       this.updateStatus(false);
@@ -740,7 +737,6 @@ class HTMLChatApp {
     this.elements.chatBox.innerHTML =
       '<div class="msg system"><span class="time">[--:--]</span><span class="user">*** System ***</span><span class="text">Loading messages...</span></div>';
 
-    this.lastMessageTime = 0;
     this.lastFetchTime = 0;
 
     await this.fetchMessages(true);

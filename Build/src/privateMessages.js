@@ -254,50 +254,47 @@ export class PrivateMessageManager {
   }
   
   async loadPMHistory(username) {
+    const window = this.windows.get(username);
+    if (!window) return;
+
+    const generation = (window.historyGeneration ?? 0) + 1;
+    window.historyGeneration = generation;
+    const ownsRequest = () => this.windows.get(username) === window &&
+      window.historyGeneration === generation;
+    const applyMessages = (messages) => {
+      window.messages = Array.isArray(messages) ? messages : [];
+      this.renderPMMessages(username);
+    };
+
     try {
       // Generate conversation ID (sorted usernames for consistency)
       const conversationId = [this.app.user, username].sort().join('_');
-      // Fetch from server - encode conversationId to handle special characters
       const res = await fetch(`${this.app.baseURL}/pm/${encodeURIComponent(conversationId)}?user=${encodeURIComponent(this.app.user)}`, {
-        headers: this.app.getAuthHeaders(false) // No Content-Type for GET requests
+        headers: this.app.getAuthHeaders(false)
       });
-      const window = this.windows.get(username);
+      if (!ownsRequest()) return;
 
       if (res.status === 404) {
-        // First time PM; show empty convo (don't treat as error)
-        if (window) {
-          window.messages = [];
-          this.renderPMMessages(username);
-        }
+        applyMessages([]);
         return;
       }
       if (res.ok) {
-        let data = await res.json();
-        if (!Array.isArray(data.messages)) data.messages = [];
-        if (window) {
-          window.messages = data.messages;
-          this.renderPMMessages(username);
-        }
+        const data = await res.json();
+        if (!ownsRequest()) return;
+        applyMessages(data.messages);
         return;
       }
-
-      // Non-404 errors, fallback to local storage or show as empty
-      const history = await this.app.loadFromStorage(`pm_history_${username}`) || [];
-      if (window) {
-        window.messages = Array.isArray(history) ? history : [];
-        this.renderPMMessages(username);
-      }
-    } catch(e) {
+    } catch (e) {
+      if (!ownsRequest()) return;
       console.warn('Failed to load PM history:', e);
-      const window = this.windows.get(username);
-      const history = await this.app.loadFromStorage(`pm_history_${username}`) || [];
-      if (window) {
-        window.messages = Array.isArray(history) ? history : [];
-        this.renderPMMessages(username);
-      }
     }
+
+    // Keep the local fallback for the request that still owns the window.
+    const history = await this.app.loadFromStorage(`pm_history_${username}`);
+    if (!ownsRequest()) return;
+    applyMessages(history);
   }
-  
+
   savePMHistory(username, messages) {
     try {
       // Keep only last 100 messages
